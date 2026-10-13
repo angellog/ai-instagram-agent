@@ -11,6 +11,7 @@ import { personaSystemBlock } from "../persona/prompt.js";
 import { namesBrand } from "../persona/pronouns.js";
 import type { Persona } from "../persona/schema.js";
 import { assessText } from "../safety/safety.js";
+import { avoidList, cleanText, slopHits } from "../content/humanize.js";
 
 /**
  * Engagement scout (v1.0.29). The influencer "hanging out" on Instagram, the
@@ -138,10 +139,29 @@ export function parseLinks(text: string): { posts: ScoutPost[]; problems: string
   return { posts: posts.filter((p) => p.caption), problems };
 }
 
+/**
+ * Comment types (from ig-comment, MIT): pick by what the post is, never default
+ * to the same one. "The receipt" (what happened when you did the thing) is left
+ * out: an AI influencer has no real results to report.
+ */
+export const COMMENT_TYPES = {
+  add_a_fact: "Add a fact: the post makes a claim you can support with something true and specific",
+  missing_case: "Add the missing case: the post is right but incomplete (\"this holds until...\")",
+  respectful_disagree: "Respectful disagree: say what you agree with first, then where you differ",
+  extend_a_line: "Extend one line: quote the best line and build on it",
+  real_question: "Ask the real question: one specific question about the part the post skipped",
+  correction: "The correction: a factual slip, said briefly and kindly, only if you are sure",
+  reframe: "The reframe: right facts, another way to read them",
+  one_liner: "The one-liner: under 10 words, funny or true, when the post needs nothing else",
+} as const;
+export type CommentType = keyof typeof COMMENT_TYPES;
+const TYPE_KEYS = Object.keys(COMMENT_TYPES) as [CommentType, ...CommentType[]];
+
 const draftSchema = z.object({
   drafts: z.array(
     z.object({
       index: z.number().int(),
+      type: z.enum(TYPE_KEYS).describe("Which comment type this is"),
       comment: z.string().describe(`One line, max ${MAX_COMMENT} characters; empty when skipping`),
       skip: z.string().nullable().describe("Why this post shouldn't get a comment, or null"),
     }),
@@ -157,6 +177,10 @@ You are scrolling Instagram as yourself and leaving a comment on other people's 
 How you comment: ${e.comment_style || "short, specific and warm"}.
 Rules for every comment:
 - One line, under ${MAX_COMMENT} characters, about something SPECIFIC in that post's caption (the pair, the place, the moment, the joke). Never generic ("nice pic", "love this", "🔥🔥").
+- Pick the comment type that fits the post, and vary it across the batch:
+${Object.values(COMMENT_TYPES).map((t) => `  - ${t}`).join("\n")}
+- Never open with "Great post", "Love this", "So true" or the creator's name and an exclamation mark; never restate the post; one idea only.
+- No stock AI words (${avoidList(25).join(", ")}) and no em dashes.
 - Playful and kind. You may tease about football clubs or ask a light question. Never romantic or sexual, never flirt with the person, never comment on anyone's body or looks.
 - Never sell: no brand names, no links, no hashtags, no @mentions, no "check out my page", no prices.
 - Don't pretend you were there or bought something. Don't ask for personal details.
@@ -165,7 +189,7 @@ Return JSON only.`;
 }
 
 /** Draft comments in the influencer's voice for a batch of posts; unsafe or off-brief drafts are dropped. */
-export async function draftComments(posts: ScoutPost[]): Promise<Array<{ post: ScoutPost; comment: string } | { post: ScoutPost; skipped: string }>> {
+export async function draftComments(posts: ScoutPost[]): Promise<Array<{ post: ScoutPost; comment: string; type?: CommentType } | { post: ScoutPost; skipped: string }>> {
   if (!posts.length) return [];
   const p = persona();
   const out = await llm().structured(draftSchema, {
@@ -176,10 +200,10 @@ export async function draftComments(posts: ScoutPost[]): Promise<Array<{ post: S
     system: draftSystem(p),
     prompt: `POSTS (index | hashtag | caption):\n${posts.map((x, i) => `${i} | ${x.hashtag ? `#${x.hashtag}` : "pasted"} | ${x.caption.replace(/\s+/g, " ").slice(0, 400)}`).join("\n")}\n\nOne entry per post, by index.`,
   });
-  const results: Array<{ post: ScoutPost; comment: string } | { post: ScoutPost; skipped: string }> = [];
+  const results: Array<{ post: ScoutPost; comment: string; type?: CommentType } | { post: ScoutPost; skipped: string }> = [];
   for (const [i, post] of posts.entries()) {
     const d = out.drafts.find((x) => x.index === i);
-    const comment = (d?.comment ?? "").replace(/\s+/g, " ").trim();
+    const comment = cleanText(d?.comment ?? "").replace(/\s+/g, " ").trim();
     if (!d || d.skip || !comment) {
       results.push({ post, skipped: d?.skip || "no comment drafted" });
       continue;
@@ -194,7 +218,7 @@ export async function draftComments(posts: ScoutPost[]): Promise<Array<{ post: S
       results.push({ post, skipped: `safety: ${a.categories.join(", ") || a.level}` });
       continue;
     }
-    results.push({ post, comment });
+    results.push({ post, comment, type: d.type });
   }
   return results;
 }
@@ -206,17 +230,19 @@ export function commentProblems(comment: string, p: Persona): string | undefined
   if (/(^|\s)[@#][\w.]/.test(comment)) return "has a tag or hashtag";
   if (p.brand && namesBrand(comment, p.brand.name)) return "names the brand";
   if (/^(nice|great|cool|beautiful|amazing|love (this|it))[!. ]*[\p{Emoji}\s]*$/iu.test(comment)) return "generic";
+  const slop = slopHits(comment, p);
+  if (slop.length) return `sounds AI-written (${slop.map((h) => h.found).join(", ")})`;
   return undefined;
 }
 
 /** Store drafts (a post already in the queue is never drafted twice). */
-async function saveDrafts(items: Array<{ post: ScoutPost; comment: string }>): Promise<number> {
+async function saveDrafts(items: Array<{ post: ScoutPost; comment: string; type?: CommentType }>): Promise<number> {
   let saved = 0;
-  for (const { post, comment } of items) {
+  for (const { post, comment, type } of items) {
     const r = await one<{ id: number }>(
-      `INSERT INTO engagement_drafts (influencer_id, source, hashtag, ig_media_id, permalink, author, caption, comment)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (influencer_id, permalink) DO NOTHING RETURNING id`,
-      [influencerId(), post.source, post.hashtag ?? null, post.mediaId ?? null, post.permalink, post.author ?? null, post.caption.slice(0, 2000), comment],
+      `INSERT INTO engagement_drafts (influencer_id, source, hashtag, ig_media_id, permalink, author, caption, comment, comment_type)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (influencer_id, permalink) DO NOTHING RETURNING id`,
+      [influencerId(), post.source, post.hashtag ?? null, post.mediaId ?? null, post.permalink, post.author ?? null, post.caption.slice(0, 2000), comment, type ?? null],
     );
     if (r) saved++;
   }
@@ -291,6 +317,7 @@ export interface Draft {
   id: number;
   source: string;
   hashtag: string | null;
+  comment_type: string | null;
   permalink: string;
   caption: string;
   comment: string;
@@ -301,7 +328,7 @@ export interface Draft {
 
 export async function listDrafts(status: "new" | "done" | "skipped", limit = 40): Promise<Draft[]> {
   return many<Draft>(
-    "SELECT id, source, hashtag, permalink, caption, comment, status, created_at, acted_at FROM engagement_drafts WHERE influencer_id = $1 AND status = $2 ORDER BY created_at DESC LIMIT $3",
+    "SELECT id, source, hashtag, comment_type, permalink, caption, comment, status, created_at, acted_at FROM engagement_drafts WHERE influencer_id = $1 AND status = $2 ORDER BY created_at DESC LIMIT $3",
     [influencerId(), status, limit],
   );
 }

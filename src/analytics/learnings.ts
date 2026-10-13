@@ -1,4 +1,5 @@
 import { influencerId } from "../context.js";
+import { classifyHook } from "../content/hooks.js";
 import { many, one } from "../db/pool.js";
 import { hasAccount, instagramClient } from "../instagram/accounts.js";
 import { recordEvent } from "../lib/events.js";
@@ -122,9 +123,13 @@ export async function processAnalytics(): Promise<{ posts: number; dimensions: n
     slot: string | null;
     location: string | null;
     topic: string;
+    hook: string | null;
+    views: number | null;
+    reach: number | null;
+    published_at: Date | null;
   }>(
     `SELECT DISTINCT ON (p.id) p.id AS post_id, em.score, ci.format, ci.structure, a.activity, a.slot,
-            coalesce(p.visual_state->>'location_id', a.location) AS location, ci.topic
+            coalesce(p.visual_state->>'location_id', a.location) AS location, ci.topic, ci.hook, em.views, em.reach, p.published_at
      FROM posts p
      JOIN engagement_metrics em ON em.post_id = p.id
      JOIN content_ideas ci ON ci.id = p.content_idea_id
@@ -149,6 +154,7 @@ export async function processAnalytics(): Promise<{ posts: number; dimensions: n
       ["activity", r.activity],
       ["slot", r.slot],
       ["location", r.location],
+      ["hook_formula", classifyHook(r.hook ?? "")?.name ?? "no formula"],
     ] as const) {
       add(d, v)?.scores.push(r.score);
     }
@@ -163,6 +169,20 @@ export async function processAnalytics(): Promise<{ posts: number; dimensions: n
     );
   }
 
+  // Beat its own normal: views against this influencer's median, so a small account's
+  // breakout counts and a big account's quiet day doesn't (ig-viral's outlier multiple).
+  await one("DELETE FROM learnings WHERE influencer_id = $1 AND dimension = 'outlier'", [influencerId()]);
+  for (const o of outliers(rows).slice(0, 5)) {
+    const label = `${o.multiple}x its usual: ${o.format}/${o.structure} "${(o.hook || o.topic).slice(0, 90)}"${o.formula ? ` (${o.formula})` : ""}`;
+    await one(
+      `INSERT INTO learnings (influencer_id, dimension, value, samples, mean_score, updated_at) VALUES ($1, 'outlier', $2, 1, $3, now())
+       ON CONFLICT (influencer_id, dimension, value) DO UPDATE SET mean_score = EXCLUDED.mean_score, updated_at = now()`,
+      [influencerId(), label.slice(0, 300), o.multiple],
+    );
+    const v = applyMemoryPolicy({ kind: "theme", content: `Beat its usual by ${label}`, confidence: 0.9, importance: 0.8 });
+    if (v.store) await upsertMemory("world", null, v, { type: "post", id: o.post_id });
+  }
+
   // Content memory: remember the best recent performers as world memory.
   const best = [...rows].sort((a, b) => b.score - a.score).slice(0, 3);
   for (const b of best) {
@@ -170,6 +190,41 @@ export async function processAnalytics(): Promise<{ posts: number; dimensions: n
     if (v.store) await upsertMemory("world", null, v, { type: "post", id: b.post_id });
   }
   return { posts: rows.length, dimensions: groups.size };
+}
+
+export interface OutlierRow {
+  post_id: string;
+  format: string;
+  structure: string;
+  topic: string;
+  hook: string | null;
+  views: number | null;
+  reach: number | null;
+  published_at: Date | null;
+}
+
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+
+/**
+ * Posts that beat this influencer's own normal: views (or reach) divided by the
+ * median of the 20 posts before it. Needs 5 earlier posts; 2x and up counts.
+ */
+export function outliers(rows: OutlierRow[], threshold = 2): Array<OutlierRow & { multiple: number; formula?: string }> {
+  const timed = rows.filter((r) => r.published_at && (r.views ?? r.reach)).sort((a, b) => new Date(a.published_at!).getTime() - new Date(b.published_at!).getTime());
+  const out: Array<OutlierRow & { multiple: number; formula?: string }> = [];
+  timed.forEach((r, i) => {
+    const before = timed.slice(Math.max(0, i - 20), i).map((x) => (x.views ?? x.reach)!);
+    if (before.length < 5) return;
+    const base = median(before);
+    if (base <= 0) return;
+    const multiple = Math.round(((r.views ?? r.reach)! / base) * 10) / 10;
+    if (multiple >= threshold) out.push({ ...r, multiple, formula: classifyHook(r.hook ?? "")?.name });
+  });
+  return out.sort((a, b) => b.multiple - a.multiple);
 }
 
 /** Compact learnings block for the director prompt; empty until there is data. */
@@ -182,6 +237,10 @@ export async function learningsForPrompt(): Promise<string> {
   const byDim = new Map<string, typeof rows>();
   for (const r of rows) byDim.set(r.dimension, [...(byDim.get(r.dimension) ?? []), r]);
   return [...byDim.entries()]
-    .map(([d, rs]) => `${d}: ${rs.slice(0, 5).map((r) => `${r.value}=${r.mean_score} (n=${r.samples})`).join(", ")}`)
+    .map(([d, rs]) =>
+      d === "outlier"
+        ? `beat their own normal (what to learn from, not copy): ${rs.slice(0, 3).map((r) => r.value).join("; ")}`
+        : `${d}: ${rs.slice(0, 5).map((r) => `${r.value}=${r.mean_score} (n=${r.samples})`).join(", ")}`,
+    )
     .join("\n");
 }

@@ -3,7 +3,7 @@ import { getControls } from "../../config/controls.js";
 import { currentInfluencer, influencerId } from "../../context.js";
 import { many } from "../../db/pool.js";
 import { FORMAT_GUIDE, pickLines } from "../../engagement/shortform.js";
-import { HASHTAG_WEEKLY_LIMIT, hashtagsThisWeek, listDrafts, markDraft, runScout, scoutCredentials, scoutLinks } from "../../engagement/scout.js";
+import { COMMENT_TYPES, HASHTAG_WEEKLY_LIMIT, hashtagsThisWeek, listDrafts, markDraft, runScout, scoutCredentials, scoutLinks } from "../../engagement/scout.js";
 import { errorMessage } from "../../lib/errors.js";
 import { localParts } from "../../lib/time.js";
 import { persona } from "../../persona/loader.js";
@@ -86,7 +86,7 @@ export function registerEngagement(app: FastifyInstance): void {
       ? `<ul class="eg-q">${drafts
           .map(
             (d) => `<li>
-<div class="eg-src"><span class="pill ${d.source === "hashtag" ? "info" : ""}">${d.source === "hashtag" ? `#${esc(d.hashtag ?? "")}` : "pasted"}</span><span>${ago(d.created_at)}</span><a href="${esc(d.permalink)}" target="_blank" rel="noopener noreferrer">${icon("external", 13)} open post</a></div>
+<div class="eg-src"><span class="pill ${d.source === "hashtag" ? "info" : ""}">${d.source === "hashtag" ? `#${esc(d.hashtag ?? "")}` : "pasted"}</span>${d.comment_type && d.comment_type in COMMENT_TYPES ? `<span class="pill">${esc(COMMENT_TYPES[d.comment_type as keyof typeof COMMENT_TYPES].split(":")[0])}</span>` : ""}<span>${ago(d.created_at)}</span><a href="${esc(d.permalink)}" target="_blank" rel="noopener noreferrer">${icon("external", 13)} open post</a></div>
 <p class="eg-cap">${esc(d.caption.slice(0, 400))}</p>
 ${
   d.status === "new"

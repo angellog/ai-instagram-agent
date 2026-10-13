@@ -49,6 +49,15 @@ engagement:
   looks, no betting, no politics or religion; rivalry is about clubs, never
   people.
 
+## Hooks, stock words and comment types (v1.0.32)
+
+From the MIT [instagram-agent-skill](https://github.com/Jakeschincariol/instagram-agent-skill) pack (`config/lexicon/`):
+
+- `src/content/humanize.ts`: `cleanText` on every outbound text (invisible characters, em dashes, curly quotes); `slopHits` finds 154 stock AI words, phrases and structures, used as rewrite feedback. Per-persona exemptions come from the persona's own words.
+- `src/content/hooks.ts`: 14 persona-safe hook formulas (`PERSONA_SAFE`), `scoreHook` (a faithful port of hookscore.py; a floor, not a predictor), `classifyHook` for analytics.
+- Scout comments carry a type (`COMMENT_TYPES` in `scout.ts`); "the receipt" is excluded.
+- `outliers()` in `analytics/learnings.ts`: views over the influencer's own median.
+
 ## Engagement scout
 
 `src/engagement/scout.ts`, page **Operate → Engagement**.

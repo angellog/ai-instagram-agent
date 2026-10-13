@@ -11,7 +11,9 @@ import { storeWebhookEvent } from "../../src/ingest/webhook.js";
 import { persona } from "../../src/persona/loader.js";
 import { planReel } from "../../src/reels/plan.js";
 import { buildServer } from "../../src/web/server.js";
-import { FakeInstagram, commentPayload } from "../helpers/fakeInstagram.js";
+import { FakeInstagram, commentPayload, dmPayload } from "../helpers/fakeInstagram.js";
+import { createDevLLM, createDevMockProvider } from "../../src/llm/devMock.js";
+import { LLM, setLLM } from "../../src/llm/llm.js";
 import { resetState, teardown, TEST_IG_ID } from "../helpers/db.js";
 
 let fake: FakeInstagram;
@@ -22,7 +24,10 @@ beforeEach(async () => {
   setInstagramClient(fake.client());
   app ??= await buildServer();
 });
-afterEach(() => setScoutFetch(undefined));
+afterEach(() => {
+  setScoutFetch(undefined);
+  setLLM(createDevLLM());
+});
 afterAll(async () => {
   await app?.close();
   await teardown();
@@ -143,5 +148,36 @@ describe("short-form that gets replies", () => {
     expect(idea).toMatchObject({ structure: "talk", angle: "funny_question", plan: { kind: "talk", format: "funny_question", clips: [], intro: { include_character: true } } });
     expect(idea!.plan.intro.seconds).toBeGreaterThanOrEqual(5);
     expect(persona().engagement.questions.some((q) => q.startsWith(idea!.plan.hook.slice(0, 20)))).toBe(true);
+  });
+});
+
+describe("from the instagram-agent-skill pack (v1.0.32)", () => {
+  it("drafts typed comments: the queue shows which kind each one is", async () => {
+    await scoutLinks("https://www.instagram.com/p/TYPE01/ | white pairs after a rainy walk in Ntinda\nhttps://www.instagram.com/p/TYPE02/ | shop tour at Pioneer Mall, new arrivals wall");
+    const types = (await many<{ comment_type: string }>("SELECT comment_type FROM engagement_drafts ORDER BY id")).map((r) => r.comment_type);
+    expect(types.sort()).toEqual(["extend_a_line", "real_question"]);
+    expect((await app.inject({ url: "/admin/engagement" })).body).toMatch(/Ask the real question|Extend one line/);
+  });
+
+  it("gives a weak reel hook one rewrite and records the hook's score and formula", async () => {
+    const mock = createDevMockProvider();
+    setLLM(new LLM(mock, 90_000));
+    const out = await planReel(new Date(), { operator: true });
+    expect(out.status).toBe("accepted");
+    expect(mock.calls.filter((c) => c.operation === "reel.plan")).toHaveLength(2); // "afternoons like this" is WEAK
+    const plan = (await one<{ plan: { hook_score: number; hook_verdict: string; hook_formula: string | null } }>("SELECT plan FROM content_ideas WHERE id = $1", [(out as { ideaId: number }).ideaId]))!.plan;
+    expect(plan).toMatchObject({ hook_score: 25.2, hook_verdict: "WEAK", hook_formula: null });
+    const prompt = String(mock.calls[1].messages.at(-1)?.content);
+    expect(prompt).toMatch(/FEEDBACK ON YOUR FIRST PLAN: The hook "afternoons like this" scored 25.2/);
+    expect(String(mock.calls[0].system)).toMatch(/Structure \(every reel\): the first 2 seconds are the hook/);
+    expect(String(mock.calls[0].messages.at(-1)?.content)).toMatch(/HOOK FORMULAS/);
+  });
+
+  it("never sends an em dash or an invisible character in a reply", async () => {
+    const { processInteraction } = await import("../../src/conversation/agent.js");
+    setLLM(new LLM(createDevMockProvider().on("conversation.decide", () => ({ action: "reply", channel: "dm", reply_value: "required", response: "haha same\u200B — honestly", used_memory_ids: [], used_knowledge_ids: [], workflow: "none", content_request_topic: null, confidence: 0.9, reason: "chat" })), 90_000));
+    const it0 = await ingest(dmPayload({ mid: "m.h1", text: "hey" }));
+    expect(await processInteraction(it0.id)).toBe("replied");
+    expect(fake.dms.at(-1)!.text).toBe("haha same, honestly");
   });
 });

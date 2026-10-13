@@ -19,6 +19,8 @@ import { JOBS, jobId, queue } from "../queue/queues.js";
 import { trendsForPrompt } from "../trends/trends.js";
 import { stepSchema, stepSeconds } from "./explainer.js";
 import { OS_STYLES } from "./screens.js";
+import { cleanText } from "../content/humanize.js";
+import { classifyHook, hookBlock, hookFeedback, scoreHook } from "../content/hooks.js";
 import { shortFormBlock, PLAYFUL_ONLY } from "../engagement/shortform.js";
 import { SHORT_FORMATS } from "../persona/schema.js";
 
@@ -127,6 +129,7 @@ ${
       ? `- talk: ONE selfie clip (5-8 s, intro only, clips []), ${pr.subj} talk${pr.is === "is" ? "s" : ""} or react${pr.is === "is" ? "s" : ""} to camera, handheld, like a quick front-camera video: a silly take, a funny question, football banter, this-or-that or a hot take. The hook is the line itself (max 40 characters); the caption repeats the question or adds one line and asks people to answer in the comments. Set "format". ${PLAYFUL_ONLY}`
       : ""
   }
+Structure (every reel): the first 2 seconds are the hook, with motion in the first frame (never a still face); then why it matters, in one beat; then one idea per clip, each clip a new frame; end on the payoff the hook promised. The caption's last line echoes one word from the hook so the replay lands.
 Rules:
 - "wait" is fine if nothing is worth a reel now or it would repeat a recent one.
 - The hook is plain words, max 40 characters, no emoji, no hashtags. The caption is 1-2 short lines in ${pr.poss} voice; never describe the video.
@@ -152,12 +155,7 @@ export async function planReel(now = new Date(), opts: { operator?: boolean; dir
   const trends = await trendsForPrompt("content");
   const recentCaptions = (await many<{ caption: string }>("SELECT caption FROM posts WHERE influencer_id = $1 AND media_type <> 'STORY' ORDER BY created_at DESC LIMIT 10", [influencerId()])).map((r) => r.caption);
   const started = Date.now();
-  const out = await llm().structured(reelSchema, {
-    operation: "reel.plan",
-    tier: "smart",
-    maxTokens: 4000,
-    system: reelSystem(p, explainers, c),
-    prompt: [
+  const prompt = [
       `NOW: ${day}, ${slot.replace("_", " ")} in ${p.identity.location}.`,
       `LOCATIONS:\n${p.visual.locations.map((l) => `${l.id}: ${l.description}`).join("\n")}`,
       `RECENT REELS (don't repeat):\n${recent.map((r) => `- ${r.kind}: ${r.topic}`).join("\n") || "- none yet (make a strong first one)"}`,
@@ -172,15 +170,36 @@ export async function planReel(now = new Date(), opts: { operator?: boolean; dir
           : "This creator makes moment reels only.",
       opts.operator ? "OPERATOR REQUEST: make a reel right now. Do not wait." : "",
       directionBlock(opts.direction, "post").replace(/post/g, "reel"),
+      hookBlock(`${p.identity.name}:${day}:reel-hooks`),
     ]
       .filter(Boolean)
-      .join("\n\n"),
-  });
+      .join("\n\n");
+  // A weak hook (a greeting, a preamble, nothing concrete) gets one rewrite.
+  let out = await llm().structured(reelSchema, { operation: "reel.plan", tier: "smart", maxTokens: 4000, system: reelSystem(p, explainers, c), prompt });
+  let hook = out.reel ? scoreHook(out.reel.hook) : undefined;
+  if (out.decision === "post" && out.reel && hook?.verdict === "WEAK") {
+    const retry = await llm().structured(reelSchema, {
+      operation: "reel.plan",
+      tier: "smart",
+      maxTokens: 4000,
+      system: reelSystem(p, explainers, c),
+      prompt: `${prompt}\n\nFEEDBACK ON YOUR FIRST PLAN: ${hookFeedback(out.reel.hook, hook)} Keep the rest of the plan if it was good.`,
+    });
+    if (retry.decision === "post" && retry.reel) {
+      const again = scoreHook(retry.reel.hook);
+      if (again.score >= hook.score) {
+        out = retry;
+        hook = again;
+      }
+    }
+  }
   if (out.decision === "wait" || !out.reel) {
     await recordDecision({ agent: "reel_director", subjectType: "system", subjectId: `reel-${day}-${slot}`, action: "wait", reason: out.reason, latencyMs: Date.now() - started });
     return { status: "waited", reason: out.reason };
   }
   const reel = normalizeReel(out.reel, p, explainers, material, c);
+  const scored = scoreHook(reel.hook);
+  Object.assign(reel, { hook_score: scored.score, hook_verdict: scored.verdict, hook_formula: classifyHook(reel.hook)?.name ?? null });
   if (reel.kind === "explainer") {
     const v = await verifySteps(p, reel);
     if (!v.accurate && v.problems.length > 2) {
@@ -232,7 +251,8 @@ export function normalizeReel(r: ReelPlan, p: Persona, explainers: boolean, mate
   // A talk reel is one short front-camera clip of the creator.
   if (out.kind === "talk") out.intro = { ...out.intro, include_character: true, seconds: Math.min(8, Math.max(5, out.intro.seconds)) };
   if (!material.some((m) => m.id === out.material_id)) out.material_id = null;
-  out.hook = out.hook.replace(/\s+/g, " ").trim().slice(0, 40);
+  out.hook = cleanText(out.hook).replace(/\s+/g, " ").trim().slice(0, 40);
+  out.caption = cleanText(out.caption);
   // Fit the cap: drop trailing steps/clips until it's short enough.
   const matS = out.material_id ? Math.min(8, material.find((m) => m.id === out.material_id)?.files[0].duration_s ?? 8) : 0;
   const total = () => out.intro.seconds + out.clips.reduce((a, k) => a + k.seconds, 0) + out.steps.reduce((a, s, i) => a + stepSeconds(s, i === out.steps.length - 1), 0) + matS;

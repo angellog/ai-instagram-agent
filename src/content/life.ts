@@ -2,6 +2,7 @@ import { influencerId } from "../context.js";
 import { many } from "../db/pool.js";
 import type { Persona } from "../persona/schema.js";
 import { rng } from "./activities.js";
+import { slopFeedback, slopHits } from "./humanize.js";
 
 /**
  * The influencer's life as a timeline (v1.0.29). Storylines (arcs) run for
@@ -238,6 +239,7 @@ export function genericProblems(idea: { topic: string; hook: string; caption: st
   const out: string[] = [];
   const words = `${idea.hook}\n${idea.caption}`.replace(/(^|\s)#[\p{L}\p{N}_]+/gu, " ");
   for (const [re, label] of GENERIC) if (re.test(words)) out.push(`stock phrase: ${label}`);
+  out.push(...slopFeedback(slopHits(words, p)));
   const anchored = Boolean(used?.beat || used?.moment || used?.callback_post_id || direction?.trim());
   if (!anchored && (p.life.moments.length || p.life.arcs.length)) {
     const text = `${idea.topic} ${idea.hook} ${idea.caption}`.toLowerCase();

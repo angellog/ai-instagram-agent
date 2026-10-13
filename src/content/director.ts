@@ -27,6 +27,8 @@ import { recentContent, type RecentItem } from "./history.js";
 import { repetitionScore } from "./repetition.js";
 import { CAPTION_LIMITS, captionProblems, fitCaption, tidyCaption } from "./caption.js";
 import { genericProblems, lifeBlock, lifeContext, resolveLife } from "./life.js";
+import { avoidList } from "./humanize.js";
+import { hookBlock } from "./hooks.js";
 
 export const COMPOSITIONS = ["close_up", "medium", "full_body", "detail", "flat_lay", "environment", "over_shoulder", "mirror"] as const;
 
@@ -149,7 +151,8 @@ export async function planContent(now = new Date(), opts: PlanOptions = {}): Pro
         (opts.operator ? "\n\nOPERATOR REQUEST: the operator wants a post created right now to see this creator in action. Do not wait: propose the best idea for this moment." : "") +
         (opts.direction ? `\n\n${directionBlock(opts.direction, "post")}` : "") +
         (library.length ? `\n\n${libraryBlock(library)}` : "") +
-        (lifeBlock(p, life, "post") ? `\n\n${lifeBlock(p, life, "post")}` : ""),
+        (lifeBlock(p, life, "post") ? `\n\n${lifeBlock(p, life, "post")}` : "") +
+        `\n\n${hookBlock(`${p.identity.name}:${day}:post-hooks`, 4)}`,
     });
 
     // The director chose a business upload: post that (caption in its voice) instead of a new shoot.
@@ -358,6 +361,7 @@ ${
   - Never start the way a recent caption started; never reuse their phrases.
   - Good (specific, a little imperfect, sounds like one real person): "the rolex guy remembered my order. that's the review." · "power went off mid-lace. we move." · "Nana was 40 minutes late. the pair was worth the wait" · "week 3 of 5am runs and my legs have opinions"
   - Bad: a paragraph narrating the place, the food, the sky and what you're wearing; anything that reads like an advert; stock lines any account could post ("living my best life", "good vibes", "golden hour", "small wins", "Sunday reset").
+- Never use these stock AI words, in hooks or captions: ${avoidList().join(", ")}. No em dashes.
 - Your feed is a timeline people follow. Every post stands on one specific real thing: a storyline beat, a small moment, a follow-up to an earlier post, a person in your life, today's plan. Storylines move one small beat at a time over weeks, never resolved in one post.
   - No hashtags inside the caption text; put them in "hashtags" (max ${p.hashtags.max}, from: ${p.hashtags.pool.join(" ")}).
 - Overlay text must be plain Latin text (no emoji).

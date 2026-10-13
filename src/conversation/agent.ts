@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { cleanText } from "../content/humanize.js";
 import { deferKeywords } from "../config/settings.js";
 import { influencerId } from "../context.js";
 import { getControls, type Controls } from "../config/controls.js";
@@ -327,6 +328,9 @@ export async function processInteraction(interactionId: number): Promise<Convers
     await recordDecision({ ...decisionBase, action: "ignore", reason: "messaging window closed", latencyMs: Date.now() - started });
     return finish("ignored", "ignored");
   }
+
+  // Invisible characters and typographic tells never go out.
+  text = cleanText(text);
 
   // ---------------------------------------------------------- safety validation
   const assessment = await assessText(text, {

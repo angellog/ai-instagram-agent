@@ -3,6 +3,18 @@
 All notable changes. Versions are git tags; the running version is shown in the
 console footer, `/health` and `/api/status`.
 
+## v1.0.32: Sharper hooks, no AI tells, typed comments (from the instagram-agent-skill pack)
+
+Three data assets from [instagram-agent-skill](https://github.com/Jakeschincariol/instagram-agent-skill) (MIT, `config/lexicon/NOTICE.md`), built into the content brain for every influencer. The parts that don't fit an AI persona were left out on purpose.
+
+- **No AI tells in anything that goes out.** Captions, story text, reel hooks and captions, chat replies and drafted comments lose invisible watermark characters, em dashes and curly typography (emoji sequences stay whole). 154 stock AI words, phrases and structures ("delve", "seamless", "it's not just X, it's Y") send a post idea back once and trigger the chat rewrite; a drafted comment that uses one is dropped. Words an influencer really uses (Zuri's Arsenal, Salima's phone "hack") are exempt. Planners are told the words to avoid up front.
+- **Hooks that hold.** Reels and feed posts get 4-6 hook formulas a day from the 14 an AI persona can use honestly ("Nobody tells you", "Wrong way, right way", "Mid-sentence start"…). The 12 that run on personal proof ("$18,000 is what one clause cost me", "I posted daily for 60 days") are left out: their numbers would be invented. Every reel hook is scored (length, something concrete, something at stake, payoff up front, aimed at the viewer; the same scores as the original hookscore.py); a WEAK hook gets one rewrite. The score and formula are saved with the reel.
+- **Reel structure.** Hook in the first 2 seconds with motion in the first frame, then why it matters, one idea per clip, the payoff, and a caption that echoes the hook.
+- **Typed comments.** The engagement scout picks a comment type per post (add a fact, the missing case, respectful disagree, extend one line, ask the real question, correction, reframe, one-liner) and the queue shows it. "The receipt" (what happened when you did it) is left out: an AI influencer has no real results to report.
+- **Beat its own normal.** Analytics now flags posts that did 2x or more of the influencer's own median views (over the 20 posts before it), and learns which hook formulas perform per influencer. Both feed the director's learnings. Our own metrics only: no scraping.
+- Left out: ig-viral's browser research (drives a logged-in Instagram session), the voice.md file (each persona already has its voice), the coach-style proof hooks.
+- Migration `019_comment_types.sql`.
+
 ## v1.0.31: X moves out to its own worker
 
 X (Twitter) belongs to FeetBit's brand account, not to a persona, so it now runs in the standalone `feetbit-x-worker` (repo angellog/feetbit-x-worker, Railway project feetbit-postiz), which logs in as the account owner.

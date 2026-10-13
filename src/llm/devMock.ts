@@ -193,7 +193,7 @@ export function createDevMockProvider(): MockProvider {
           const caption = m[2];
           const skip = /\b(rip|rest in peace|condolence|election|accident)\b/i.test(caption) ? "grief or politics: not a stranger's place to comment" : null;
           const subject = caption.replace(/#[\w]+/g, "").split(/[.!?\n]/)[0].trim().split(/\s+/).slice(0, 4).join(" ").toLowerCase();
-          return { index: Number(m[1]), comment: skip ? "" : `ok but ${subject} is a whole storyline, I need part two`, skip };
+          return { index: Number(m[1]), type: Number(m[1]) % 2 ? "real_question" : "extend_a_line", comment: skip ? "" : `ok but ${subject} is a whole storyline, I need part two`, skip };
         }),
       };
     })

@@ -1,4 +1,5 @@
 import type { Persona } from "../persona/schema.js";
+import { cleanText } from "./humanize.js";
 
 export const MAX_CAPTION = 2200;
 export const MAX_HASHTAGS = 30;
@@ -25,7 +26,7 @@ export function fitCaption(body: string, hashtags: string[], p: Pick<Persona, "h
   const budget = Math.max(0, Math.min(MAX_HASHTAGS - inBody.length, p.hashtags.always.length + p.hashtags.max));
   const block = tags.slice(0, budget).join(" ");
   const suffix = block ? `\n\n${block}` : "";
-  let text = body.trim();
+  let text = cleanText(body);
   if (text.length + suffix.length > MAX_CAPTION) text = `${text.slice(0, MAX_CAPTION - suffix.length - 1).trimEnd()}…`;
   return `${text}${suffix}`;
 }
@@ -89,6 +90,7 @@ export function captionProblems(body: string, o: { educational: boolean; recent:
  * resort) trimmed at a sentence boundary so it never ends mid-thought.
  */
 export function tidyCaption(body: string, educational: boolean): string {
+  body = cleanText(body);
   const limit = educational ? CAPTION_LIMITS.educational : CAPTION_LIMITS.short;
   const lines = sentences(body);
   const kept: string[] = [];

@@ -23,6 +23,7 @@ import { pronouns } from "../persona/pronouns.js";
 import type { VisualState } from "./history.js";
 import { planOutfits } from "./wardrobe.js";
 import { lifeBlock, lifeContext, resolveLife } from "./life.js";
+import { cleanText } from "./humanize.js";
 import { PLAYFUL_ONLY, shortFormBlock } from "../engagement/shortform.js";
 
 /**
@@ -224,7 +225,7 @@ export async function planStory(now = new Date(), opts: { operator?: boolean; di
 
 /** Apply the house rules to the model's story. Every change is recorded. */
 export function normalizeStory(s: StoryPlan, p: Persona, shop: string | undefined, trends = ""): StoryPlan & { footer: string; adjustments: string[] } {
-  const out = { ...s, text: s.text.replace(/\s+/g, " ").trim(), footer: "", adjustments: [] as string[] };
+  const out = { ...s, text: cleanText(s.text).replace(/\s+/g, " ").trim(), footer: "", adjustments: [] as string[] };
   if (out.location_id && !p.visual.locations.some((l) => l.id === out.location_id)) out.location_id = null;
   if (out.kind === "brand" && shop) {
     out.include_character = false;
