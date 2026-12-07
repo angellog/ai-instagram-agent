@@ -27,6 +27,8 @@ interface PublishRow {
   publish_override: "operator" | null;
   platform: "instagram" | "tiktok";
   origin: "scheduled" | "operator" | "library";
+  /** Meta's AI label; null = the default (generated media is labelled). */
+  ai_generated: boolean | null;
   updated_at: Date;
 }
 
@@ -139,10 +141,10 @@ async function publishLocked(postId: string): Promise<PublishOutcome> {
     } else if (post.media_type === "REEL") {
       const video = assets.find((a) => a.media_kind === "video") ?? assets[0];
       const cover = assets.find((a) => a.media_kind === "image");
-      const r = await ig.createReelContainer({ videoUrl: video.public_url, caption: post.caption, coverUrl: cover?.public_url, thumbOffsetMs: 1000, isAiGenerated: post.origin !== "library" });
+      const r = await ig.createReelContainer({ videoUrl: video.public_url, caption: post.caption, coverUrl: cover?.public_url, thumbOffsetMs: 1000, isAiGenerated: post.ai_generated ?? post.origin !== "library" });
       containerId = r.id;
     } else if (post.media_type === "IMAGE") {
-      const r = await ig.createImageContainer({ imageUrl: assets[0].public_url, caption: post.caption, altText: assets[0].overlay?.alt_text, isAiGenerated: true });
+      const r = await ig.createImageContainer({ imageUrl: assets[0].public_url, caption: post.caption, altText: assets[0].overlay?.alt_text, isAiGenerated: post.ai_generated ?? true });
       containerId = r.id;
     } else {
       const children = [...post.ig_child_container_ids];
@@ -154,7 +156,7 @@ async function publishLocked(postId: string): Promise<PublishOutcome> {
         await one("UPDATE posts SET ig_child_container_ids = $2 WHERE id = $1", [postId, children]);
       }
       for (const ch of children) await ig.waitForContainer(ch);
-      containerId = (await ig.createCarouselContainer({ children, caption: post.caption, isAiGenerated: true })).id;
+      containerId = (await ig.createCarouselContainer({ children, caption: post.caption, isAiGenerated: post.ai_generated ?? true })).id;
     }
     // Persist BEFORE publishing: this is what makes the next attempt safe.
     await one("UPDATE posts SET ig_container_id = $2 WHERE id = $1", [postId, containerId]);

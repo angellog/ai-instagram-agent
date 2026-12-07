@@ -18,6 +18,7 @@ import { JOBS, jobId, queue, queueCounts, redis } from "../queue/queues.js";
 import { download, localMediaPath } from "../storage/host.js";
 import { positionFromFile } from "../tiktok/media.js";
 import { legalPage } from "./legal.js";
+import { registerService, SERVICE_PREFIX } from "./service.js";
 import { registerAdmin, selectedInfluencer } from "./admin.js";
 import { setting } from "../config/settings.js";
 import { listInfluencers, withInfluencer } from "../context.js";
@@ -78,6 +79,8 @@ export async function buildServer(): Promise<FastifyInstance> {
 
   app.addHook("onRequest", async (req, reply) => {
     const url = req.url.split("?")[0];
+    // The service API authenticates itself (bearer token hash, src/web/service.ts), never the console session.
+    if (url.startsWith(`${SERVICE_PREFIX}/`)) return;
     const isAdmin = url === "/admin" || url.startsWith("/admin/") || url.startsWith("/api/");
     if (!isAdmin || url === "/admin/login" || url.startsWith("/admin/invite/")) return;
     const principal = await resolvePrincipal(req);
@@ -260,6 +263,9 @@ export async function buildServer(): Promise<FastifyInstance> {
       return reply.redirect(`/admin/invite/${encodeURIComponent(req.params.token)}?e=${encodeURIComponent((e as Error).message)}`, 303);
     }
   });
+
+  // ------------------------------------------------------------ service API (KickShot Command Center)
+  registerService(app);
 
   // ------------------------------------------------------------ JSON API
   app.get("/api/status", async () => {

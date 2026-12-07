@@ -49,6 +49,8 @@ export interface LibraryItem {
   status: "ready" | "planned" | "posted" | "failed" | "archived";
   post_id: string | null;
   last_error: string | null;
+  external_ref: string | null;
+  source: "console" | "kickshot";
   created_at: Date;
 }
 
@@ -73,6 +75,11 @@ export async function saveLibraryItem(o: {
   target?: LibraryTarget;
   reelMaterial?: boolean;
   by: string;
+  /** A machine client's id for this item (service API): one item per ref per influencer. */
+  externalRef?: string;
+  source?: "console" | "kickshot";
+  /** Passed to planLibraryPost for a scheduled item: a verbatim caption, and Meta's AI label. */
+  plan?: { caption?: string; aiGenerated?: boolean };
 }): Promise<LibraryItem> {
   const title = o.title.replace(/\s+/g, " ").trim().slice(0, 120);
   if (!title) throw new PermanentError("give it a short title (what it is)");
@@ -111,13 +118,13 @@ export async function saveLibraryItem(o: {
     }
   }
   const item = (await one<LibraryItem>(
-    `INSERT INTO library_items (id, influencer_id, title, notes, kind, files, mode, scheduled_for, target, reel_material, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-    [id, influencerId(), title, (o.notes ?? "").trim().slice(0, 1500), kind, JSON.stringify(files), o.mode, o.mode === "scheduled" ? o.scheduledFor : null, target, Boolean(o.reelMaterial), o.by],
+    `INSERT INTO library_items (id, influencer_id, title, notes, kind, files, mode, scheduled_for, target, reel_material, created_by, external_ref, source)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+    [id, influencerId(), title, (o.notes ?? "").trim().slice(0, 1500), kind, JSON.stringify(files), o.mode, o.mode === "scheduled" ? o.scheduledFor : null, target, Boolean(o.reelMaterial), o.by, o.externalRef ?? null, o.source ?? "console"],
   ))!;
   await recordEvent("info", "library", `Library item added: ${title}`, { itemId: id, kind, mode: o.mode });
   // A set time: write the caption and queue it for review now, so there's time to look before it goes out.
-  if (o.mode === "scheduled") return (await planLibraryPost(id)).item;
+  if (o.mode === "scheduled") return (await planLibraryPost(id, o.plan ?? {})).item;
   return item;
 }
 
@@ -174,7 +181,7 @@ Return JSON only.`;
  * then the normal safety check and review. Scheduled items publish at their
  * time once approved; "ai" items go out in the next posting window.
  */
-export async function planLibraryPost(itemId: string, o: { caption?: string; hashtags?: string[] } = {}): Promise<{ item: LibraryItem; postId: string }> {
+export async function planLibraryPost(itemId: string, o: { caption?: string; hashtags?: string[]; aiGenerated?: boolean } = {}): Promise<{ item: LibraryItem; postId: string }> {
   const item = await getLibraryItem(itemId);
   if (!item) throw new PermanentError("library item not found");
   if (item.status !== "ready") throw new PermanentError(`this item is already ${item.status}`);
@@ -234,9 +241,9 @@ export async function planLibraryPost(itemId: string, o: { caption?: string; has
       ],
     );
     const post = await client.query<{ id: string }>(
-      `INSERT INTO posts (influencer_id, content_idea_id, media_type, caption, status, visual_state, origin, library_item_id, scheduled_for)
-       VALUES ($1, $2, $3, $4, 'composing', '{}', 'library', $5, $6) RETURNING id`,
-      [influencerId(), idea.rows[0].id, mediaType, finalCaption, item.id, item.mode === "scheduled" ? item.scheduled_for : null],
+      `INSERT INTO posts (influencer_id, content_idea_id, media_type, caption, status, visual_state, origin, library_item_id, scheduled_for, ai_generated)
+       VALUES ($1, $2, $3, $4, 'composing', '{}', 'library', $5, $6, $7) RETURNING id`,
+      [influencerId(), idea.rows[0].id, mediaType, finalCaption, item.id, item.mode === "scheduled" ? item.scheduled_for : null, o.aiGenerated ?? null],
     );
     for (const [i, f] of item.files.entries()) {
       await client.query(

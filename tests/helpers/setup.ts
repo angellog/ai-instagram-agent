@@ -19,4 +19,6 @@ Object.assign(process.env, {
   IMGBB_API_KEY: "",
   TELEGRAM_BOT_TOKEN: "",
   KIE_API_KEY: "",
+  // A key exported in the developer's shell must not change what tests see (llm-brain expects none).
+  OPENAI_API_KEY: "",
 });

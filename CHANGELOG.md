@@ -3,6 +3,18 @@
 All notable changes. Versions are git tags; the running version is shown in the
 console footer, `/health` and `/api/status`.
 
+## v1.0.33: A service API for KickShot's FeetBit Command Center
+
+FeetBit's KickShot Studio now hands posted pairs to the influencers and reads their inboxes and numbers, machine to machine. Docs: [docs/SERVICE_API.md](docs/SERVICE_API.md).
+
+- **`/api/service/v1`**, its own bearer token (only its SHA-256 lives here: `AGENT_SERVICE_TOKEN_SHA256`; unset = 503). It never reads the console session, and the console never accepts it.
+- **Hand-off into the library**: `POST /library` takes a pair's slides (https, allowed hosts only: `AGENT_SERVICE_MEDIA_HOSTS`, default `*.r2.dev,media.feetbitsneakers.com,feetbitsneakers.com`), the facts the caption may use, and a time. It goes through the normal library path, so the caption is written in the influencer's own voice (or KickShot's verbatim caption), safety and review run, and the duplicate-proof publisher posts it. Idempotent on `externalRef`; `POST /library/cancel` withdraws one that hasn't gone out.
+- **Meta's AI label per post** (`posts.ai_generated`): KickShot's real product photos go out unlabelled, its AI renders labelled. Null keeps the old rule.
+- **Shared inbox and numbers**: `GET /conversations` (recent DM and comment threads across influencers, last message each) and `GET /insights` (followers + 7-day change, posts, 30-day reach/likes/comments/saves/shares, top post, DM volume).
+- Standard for every influencer (one platform feature, no per-persona field).
+- Tests no longer see an `OPENAI_API_KEY` exported in the developer's shell.
+- Migration `020_service_api.sql`.
+
 ## v1.0.32: Sharper hooks, no AI tells, typed comments (from the instagram-agent-skill pack)
 
 Three data assets from [instagram-agent-skill](https://github.com/Jakeschincariol/instagram-agent-skill) (MIT, `config/lexicon/NOTICE.md`), built into the content brain for every influencer. The parts that don't fit an AI persona were left out on purpose.
